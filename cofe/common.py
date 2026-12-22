@@ -16,6 +16,29 @@ from transformers import (
     Trainer,
 )
 
+def training_args_kwargs(**kwargs) -> dict:
+    """Translate/filter ``TrainingArguments`` kwargs across transformers versions.
+
+    transformers 5.x merged ``warmup_ratio`` into ``warmup_steps`` (a float
+    in ``[0, 1)`` is interpreted as a ratio of total steps) and removed
+    ``logging_dir``.  Unknown kwargs for the *installed* version are
+    dropped so entry points stay runnable on both 4.x and 5.x.
+    """
+    import inspect
+
+    from transformers import TrainingArguments
+
+    params = inspect.signature(TrainingArguments.__init__).parameters
+    out: dict[str, Any] = {}
+    for key, value in kwargs.items():
+        if key in params:
+            out[key] = value
+        elif key == "warmup_ratio" and "warmup_steps" in params:
+            out["warmup_steps"] = value  # float in [0, 1) == ratio in 5.x
+        # else: option removed by the installed transformers — drop silently
+    return out
+
+
 def load_model_and_processor(
     model_path: str,
     dtype: torch.dtype = torch.bfloat16,

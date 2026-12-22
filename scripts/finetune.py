@@ -64,6 +64,7 @@ from cofe.common import (
     load_jsonl,
     load_model_and_processor,
     load_parquet_samples,
+    training_args_kwargs,
 )
 
 def _is_self_ask_jsonl(path: str) -> bool:
@@ -557,29 +558,31 @@ def main():
     )
 
     training_args = TrainingArguments(
-        output_dir=args.output_dir,
-        per_device_train_batch_size=args.batch_size,
-        gradient_accumulation_steps=args.grad_accum,
-        learning_rate=args.lr,
-        weight_decay=args.weight_decay,
-        num_train_epochs=args.epochs,
-        max_steps=args.max_steps,
-        warmup_ratio=args.warmup_ratio,
-        lr_scheduler_type="cosine",
-        bf16=(args.dtype == "bfloat16"),
-        fp16=(args.dtype == "float16"),
-        gradient_checkpointing=args.gradient_checkpointing,
-        max_grad_norm=args.max_grad_norm,
-        save_strategy="steps",
-        save_steps=args.save_steps,
-        save_total_limit=2,
-        logging_steps=args.logging_steps,
-        logging_dir=os.path.join(args.output_dir, "logs"),
-        report_to=[],
-        remove_unused_columns=False,
-        dataloader_num_workers=2,
-        ddp_find_unused_parameters=False,
-        optim="adamw_torch",
+        **training_args_kwargs(
+            output_dir=args.output_dir,
+            per_device_train_batch_size=args.batch_size,
+            gradient_accumulation_steps=args.grad_accum,
+            learning_rate=args.lr,
+            weight_decay=args.weight_decay,
+            num_train_epochs=args.epochs,
+            max_steps=args.max_steps,
+            warmup_ratio=args.warmup_ratio,
+            lr_scheduler_type="cosine",
+            bf16=(args.dtype == "bfloat16"),
+            fp16=(args.dtype == "float16"),
+            gradient_checkpointing=args.gradient_checkpointing,
+            max_grad_norm=args.max_grad_norm,
+            save_strategy="steps",
+            save_steps=args.save_steps,
+            save_total_limit=2,
+            logging_steps=args.logging_steps,
+            logging_dir=os.path.join(args.output_dir, "logs"),
+            report_to=[],
+            remove_unused_columns=False,
+            dataloader_num_workers=2,
+            ddp_find_unused_parameters=False,
+            optim="adamw_torch",
+        ),
     )
 
     trainer = FinetuningTrainer(
