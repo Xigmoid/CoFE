@@ -32,7 +32,7 @@ python -m train.finetuning \
 > **Important**: both scripts expect the user-modified files in
 > `model/` to have been injected into the installed `transformers`
 > package. The simplest way to guarantee this is to run
-> `python scripts/mini_warmup.py` once before training (its `install_user_files()` does the
+> `python scripts/warmup.py --set max_steps=100` once before training (its `install_user_files()` does the
 > injection and the `atexit` hook will restore the originals on exit —
 > however the training processes themselves don't restore, so they will
 > leave the injection in place; run `_restore_files()` manually if you

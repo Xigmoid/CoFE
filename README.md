@@ -28,26 +28,15 @@ long-document and RL post-training that overflow the original context.
 │   ├── teacher_api.py              # OpenAI-compatible remote teacher + logprob cache
 │   ├── docqa.py                    # parquet / image helpers for data prep
 │   └── viz.py                      # low-res branch build + display helpers
-├── configs/                        # ALL paths & hyper-parameters live here
-│   ├── paths.yaml                  # <- the only file with machine-specific paths
-│   ├── prepare_dataset.yaml
-│   ├── warmup.yaml                 # Stage I
-│   ├── mini_warmup.yaml            # Stage I smoke test
-│   ├── finetuning.yaml             # Stage II (SFT + optional KL)
-│   ├── distill_v4.yaml             # on-policy distillation (recommended)
-│   ├── distill_local.yaml          # two-GPU local-teacher variant
-│   ├── teacher_logprobs.yaml       # offline teacher log-prob cache
-│   └── inference.yaml
+├── configs/                        # ONE config file for everything
+│   └── config.yaml                 # shared paths + teacher endpoint + per-stage sections
 ├── scripts/                        # thin CLI entry points (--config / --set)
-│   ├── prepare_dataset.py
-│   ├── warmup.py / mini_warmup.py
-│   ├── finetune.py
-│   ├── distill_v4.py / distill_local.py
-│   ├── build_teacher_logprobs.py
-│   ├── run_inference.py
-│   ├── run_distill_v4.sh           # multi-GPU launcher (GPU discovery + torchrun)
-│   ├── run_distill_local.sh        # local-teacher variant launcher
-│   └── serve_teacher.sh            # vLLM teacher endpoint
+│   ├── prepare_dataset.py          # build manifest.jsonl + page images
+│   ├── warmup.py                   # Stage I (tiny --set max_steps=... = smoke test)
+│   ├── finetune.py                 # Stage II (SFT + optional KL)
+│   ├── distill.py                  # on-policy distillation (vLLM + remote teacher)
+│   ├── build_teacher_logprobs.py   # offline teacher log-prob cache
+│   └── run_inference.py            # greedy sampling sanity-check
 ├── tools/                          # developer diagnostics (not part of the pipeline)
 │   ├── diag_image_loading.py       # probe manifest → processor → pixel_values
 │   ├── mini_test.py                # quick processor sanity check
@@ -113,26 +102,26 @@ FlashAttention-2 is optional but recommended (`attn_impl: flash_attention_2`).
 
 ## Configuration
 
-**No real paths are hardcoded anywhere in the code.** Everything lives in YAML:
+**No real paths or API endpoints are hardcoded anywhere in the code.**
+Everything lives in one YAML file:
 
-1. Edit `configs/paths.yaml` — model directories, dataset locations, the
-   teacher endpoint, and the output root:
+1. Edit `configs/config.yaml` — model directories, dataset locations,
+   the teacher endpoint, and the output root:
 
    ```yaml
    paths:
-     models:
-       student: /path/to/Qwen3-VL-8B-Instruct
-       teacher: /path/to/Qwen3-VL-30B-Instruct
-     data:
-       manifest_dir: data/manifest
-       raw_dirs: [/path/to/DocVQA/train, /path/to/InfographicVQA/train]
-     teacher_api:
-       base_url: http://localhost:8000/v1
-       model_name: <teacher-served-model-name>
+     student_model: /path/to/Qwen3-VL-Instruct
+     manifest_dir: data/manifest
+     manifest: ${paths.manifest_dir}/manifest.jsonl
      output_root: runs
+
+   teacher:                      # remote teacher API (no endpoint in code)
+     base_url: http://localhost:8000/v1
+     api_key: null               # null -> TEACHER_API_KEY / OPENAI_API_KEY env
+     model_name: <teacher-served-model-name>
    ```
 
-2. Every entry point then runs with its stage config, optionally overridden:
+2. Every entry point then runs with its config section, optionally overridden:
 
    ```bash
    python scripts/warmup.py                          # pure config
@@ -148,26 +137,26 @@ See [docs/CONFIG.md](docs/CONFIG.md) for the full precedence rules, and
 
 ## Training
 
-### Stage 0 — data (`scripts/prepare_dataset.py`)
+### Stage 0 — data (`scripts/prepare_dataset.py`, section: `prepare`)
 
 ```bash
 python scripts/prepare_dataset.py     # builds manifest.jsonl + page images
 ```
 
-### Stage I — warm-up (`scripts/warmup.py`, config: `configs/warmup.yaml`)
+### Stage I — warm-up (`scripts/warmup.py`, section: `warmup`)
 
 Freezes the LLM and the pre-trained vision blocks; trains the low-resolution
 branch, the query extractor and the merger with LoRA on the vision blocks:
 
 ```bash
 python scripts/warmup.py
-# smoke test first (~30 min):
-python scripts/mini_warmup.py
+# smoke run first (~30 min): same script, tiny budget
+python scripts/warmup.py --set max_steps=100 --set n_samples=1000
 ```
 
 `gate_warmup_steps` (default 500) anneals the fusion gate.
 
-### Stage II — SFT + KL distillation (`scripts/finetune.py`, config: `configs/finetuning.yaml`)
+### Stage II — SFT + KL distillation (`scripts/finetune.py`, section: `finetune`)
 
 Full-parameter fine-tuning with an auxiliary KL term against a teacher served
 over an OpenAI-compatible API:
@@ -181,30 +170,30 @@ Use `--set disable_teacher=true` for plain SFT, and `teacher_cache_dir` to
 reuse teacher log-probs across runs. `scripts/build_teacher_logprobs.py`
 pre-computes an offline log-prob cache instead.
 
-### On-policy distillation (`scripts/distill_v4.py`, config: `configs/distill_v4.yaml`)
+### On-policy distillation (`scripts/distill.py`, section: `distill`)
 
-The recommended recipe: the student is served by vLLM on GPU 0 for rollouts,
-the trainer owns the remaining GPUs, and the teacher is queried through the
-API. Each page is rendered twice (`teacher_render_dpi: 100`,
-`student_render_dpi: 40`) and supports reverse/top-k KL mixed with SFT:
-
-```bash
-bash scripts/run_distill_v4.sh                     # GPU discovery + torchrun
-bash scripts/run_distill_v4.sh --set epochs=3      # extra overrides pass through
-```
-
-Requires **≥ 2 visible GPUs** (GPU 0 for vLLM, the rest for DDP training).
-`scripts/distill_local.py` is the older variant that keeps teacher and student
-on local GPUs:
+The recommended recipe: the student is served by an in-process vLLM engine
+for rollouts, and the teacher is queried through the API configured in the
+shared `teacher` section. Each page is rendered twice
+(`teacher_render_dpi: 100`, `student_render_dpi: 40`) and supports
+reverse/top-k KL mixed with SFT:
 
 ```bash
-bash scripts/run_distill_local.sh --set distributed=true --set student_gpus=0,1
+python scripts/distill.py
+python scripts/distill.py --set epochs=3      # extra overrides pass through
 ```
+
+Runs on a single GPU (vLLM and training share it via
+`vllm_student_mem_util`; tune to taste).
 
 ### Serving the teacher
 
+Serve any OpenAI-compatible endpoint (e.g. vLLM) and point the shared
+`teacher` section of `configs/config.yaml` at it:
+
 ```bash
-bash scripts/serve_teacher.sh        # reads paths.models.teacher + paths.teacher_api
+vllm serve /path/to/teacher-checkpoint \
+    --served-model-name <teacher-served-model-name> --port 8000
 ```
 
 ---
@@ -212,7 +201,7 @@ bash scripts/serve_teacher.sh        # reads paths.models.teacher + paths.teache
 ## Inference
 
 ```bash
-python scripts/run_inference.py      # uses configs/inference.yaml
+python scripts/run_inference.py      # section: inference
 ```
 
 Loads the checkpoint with the dual branch enabled and writes sampled

@@ -314,7 +314,7 @@ def main() -> None:
 
     add_config_args(parser)
 
-    args = parse_with_config(parser, default_config='configs/teacher_logprobs.yaml')
+    args = parse_with_config(parser, default_config='configs/config.yaml', section="teacher_logprobs")
 
     require_paths(args, ['data_path', 'image_cache_dir', 'output_dir'])
     logging.basicConfig(

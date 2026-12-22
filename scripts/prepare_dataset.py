@@ -65,7 +65,7 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=None,
                         help="cap rows per dataset (debug)")
     add_config_args(parser)
-    args = parse_with_config(parser, default_config='configs/prepare_dataset.yaml')
+    args = parse_with_config(parser, default_config='configs/config.yaml', section="prepare")
     require_paths(args, ['data_dirs', 'output_dir'])
     out_dir = Path(args.output_dir)
     images_dir = out_dir / "images"

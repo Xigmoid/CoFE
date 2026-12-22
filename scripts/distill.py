@@ -456,27 +456,8 @@ def train(args):
         print("[error] CUDA required.", file=sys.stderr)
         return 1
 
-    import torch.distributed as dist
-    if "RANK" not in os.environ:
-        os.environ["RANK"] = "0"
-        os.environ["LOCAL_RANK"] = "0"
-        os.environ["WORLD_SIZE"] = "1"
-        os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
-        os.environ.setdefault("MASTER_PORT", args.master_port)
-    dist.init_process_group(backend="nccl")
-    rank = int(os.environ["RANK"])
-    local_rank = int(os.environ["LOCAL_RANK"])
-    world_size = int(os.environ["WORLD_SIZE"])
-    is_rank0 = (rank == 0)
-    torch.cuda.set_device(local_rank)
-    student_device = f"cuda:{local_rank}"
-    if is_rank0:
-        print(f"[ddp  ] world_size={world_size}  ranks: {list(range(world_size))}",
-              flush=True)
-
-    args.vllm_student_gpu = (
-        args.vllm_student_gpu or os.environ.get("VLLM_STUDENT_GPU") or "cuda:0"
-    )
+    student_device = str(args.vllm_student_gpu or "cuda:0")
+    torch.cuda.set_device(student_device)
 
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -485,9 +466,7 @@ def train(args):
     elif not os.path.isabs(args.tb_dir):
         args.tb_dir = str(out_dir / args.tb_dir)
 
-    inproc_sampler = None
-    if is_rank0:
-        inproc_sampler = InProcVLLMSampler(
+    inproc_sampler = InProcVLLMSampler(
             model_path=args.student_model,
             gpu_device=args.vllm_student_gpu,
             gpu_memory_utilization=args.vllm_student_mem_util,
@@ -502,45 +481,35 @@ def train(args):
         api_key=args.teacher_api_key,
         model_name=args.teacher_model_name,
     )
-    if is_rank0:
-        try:
-            teacher_client.client.models.list()
-            print(f"[teach] connected to {args.teacher_base_url}", flush=True)
-        except Exception as e:
-            print(f"[error] cannot reach teacher at {args.teacher_base_url}: {e}",
-                  file=sys.stderr)
-            if inproc_sampler is not None:
-                inproc_sampler.shutdown()
-            dist.destroy_process_group()
-            return 1
+    try:
+        teacher_client.client.models.list()
+        print(f"[teach] connected to {args.teacher_base_url}", flush=True)
+    except Exception as e:
+        print(f"[error] cannot reach teacher at {args.teacher_base_url}: {e}",
+              file=sys.stderr)
+        inproc_sampler.shutdown()
+        return 1
 
-    if is_rank0:
-        print(f"[model] loading student {args.student_model} on {student_device}",
-              flush=True)
+    print(f"[model] loading student {args.student_model} on {student_device}",
+          flush=True)
     student, processor = load_student(
         args.student_model, student_device, parse_dtype(args.dtype),
         args.attn_impl,
     )
 
-    from torch.nn.parallel import DistributedDataParallel as DDP
-    student = DDP(student, device_ids=[local_rank], output_device=local_rank,
-                   find_unused_parameters=False)
     student.train()
 
     if args.grad_ckpt and hasattr(student, "gradient_checkpointing_enable"):
-        target = student.module if hasattr(student, "module") else student
-        target.gradient_checkpointing_enable(
+        student.gradient_checkpointing_enable(
             gradient_checkpointing_kwargs={"use_reentrant": False}
         )
-        if hasattr(target, "enable_input_require_grads"):
-            target.enable_input_require_grads()
-        if is_rank0:
-            print("[grad ] gradient checkpointing enabled (use_reentrant=False)",
-                  flush=True)
+        if hasattr(student, "enable_input_require_grads"):
+            student.enable_input_require_grads()
+        print("[grad ] gradient checkpointing enabled (use_reentrant=False)",
+              flush=True)
 
     image_token_ids = tuple(sorted(gather_image_token_ids(processor)))
-    if is_rank0:
-        print(f"[mask ] image token ids: {image_token_ids}", flush=True)
+    print(f"[mask ] image token ids: {image_token_ids}", flush=True)
 
     cfg = OPDCfg(
         max_new_tokens=args.max_new_tokens,
@@ -557,27 +526,20 @@ def train(args):
 
     tb_writer = None
     train_log_fp = None
-    if is_rank0:
-        if args.tb_dir:
-            tb_path = os.path.join(args.tb_dir, "tb")
-            os.makedirs(tb_path, exist_ok=True)
-            tb_writer = SummaryWriter(log_dir=tb_path)
-            print(f"[tb   ] tensorboard logs -> {tb_path}", flush=True)
-        if not args.no_train_log_jsonl:
-            train_log_path = os.path.join(out_dir, "train_log.jsonl")
-            train_log_fp = open(train_log_path, "a", encoding="utf-8")
-            print(f"[log  ] per-step JSONL metrics -> {train_log_path}", flush=True)
+    if args.tb_dir:
+        tb_path = os.path.join(args.tb_dir, "tb")
+        os.makedirs(tb_path, exist_ok=True)
+        tb_writer = SummaryWriter(log_dir=tb_path)
+        print(f"[tb   ] tensorboard logs -> {tb_path}", flush=True)
+    if not args.no_train_log_jsonl:
+        train_log_path = os.path.join(out_dir, "train_log.jsonl")
+        train_log_fp = open(train_log_path, "a", encoding="utf-8")
+        print(f"[log  ] per-step JSONL metrics -> {train_log_path}", flush=True)
 
-    from torch.utils.data.distributed import DistributedSampler
     dataset = ManifestDataset(args.manifest, max_samples=args.max_samples)
-    if is_rank0:
-        print(f"[data ] {len(dataset)} samples from {args.manifest}", flush=True)
-    sampler = DistributedSampler(
-        dataset, num_replicas=world_size, rank=rank, shuffle=True, drop_last=True,
-        seed=0,
-    )
-    loader = DataLoader(dataset, batch_size=args.batch_size, sampler=sampler,
-                        collate_fn=identity_collate,
+    print(f"[data ] {len(dataset)} samples from {args.manifest}", flush=True)
+    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True,
+                        drop_last=True, collate_fn=identity_collate,
                         num_workers=args.num_workers)
 
     optim = torch.optim.AdamW(
@@ -595,108 +557,86 @@ def train(args):
     for epoch in range(args.epochs):
         if stop:
             break
-        sampler.set_epoch(epoch)
         for batch in loader:
             sampled_text = None
             sampled_ids = None
-            if is_rank0:
-                try:
-                    rec0 = batch[0]
-                    student_img0 = render_pdf_page(
-                        rec0["pdf_file"], rec0["page"],
-                        dpi=cfg.student_render_dpi,
-                    )
-                    student_messages0 = build_messages(
-                        rec0, args.prompt_template, student_img0,
-                    )
-                    student_text0 = processor.tokenizer.apply_chat_template(
-                        student_messages0, tokenize=False,
-                        add_generation_prompt=True,
-                    )
-                    sampled_text = inproc_sampler.sample(
-                        student_text0, student_img0,
-                        n_tokens=cfg.max_new_tokens,
-                        temperature=cfg.sampling_temperature,
-                    )
-                except Exception as e:
-                    print(f"[err ] student sample failed: {e}", flush=True)
-                    sampled_text = None
-                if sampled_text:
-                    sampled_ids = processor.tokenizer.encode(
-                        sampled_text, add_special_tokens=False,
-                    )
+            try:
+                rec0 = batch[0]
+                student_img0 = render_pdf_page(
+                    rec0["pdf_file"], rec0["page"],
+                    dpi=cfg.student_render_dpi,
+                )
+                student_messages0 = build_messages(
+                    rec0, args.prompt_template, student_img0,
+                )
+                student_text0 = processor.tokenizer.apply_chat_template(
+                    student_messages0, tokenize=False,
+                    add_generation_prompt=True,
+                )
+                sampled_text = inproc_sampler.sample(
+                    student_text0, student_img0,
+                    n_tokens=cfg.max_new_tokens,
+                    temperature=cfg.sampling_temperature,
+                )
+            except Exception as e:
+                print(f"[err ] student sample failed: {e}", flush=True)
+                sampled_text = None
+            if sampled_text:
+                sampled_ids = processor.tokenizer.encode(
+                    sampled_text, add_special_tokens=False,
+                )
             G = len(sampled_ids) if sampled_ids is not None else 0
-            G_tensor = torch.tensor([G], dtype=torch.long, device=student_device)
-            dist.broadcast(G_tensor, src=0)
-            G = int(G_tensor.item())
             if G == 0:
                 continue
-            if is_rank0:
-                flat_ids = sampled_ids
-                if isinstance(flat_ids, list) and flat_ids \
-                        and isinstance(flat_ids[0], (list, tuple)):
-                    flat_ids = [t for sub in flat_ids for t in sub]
-                ids_tensor = torch.tensor(
-                    list(flat_ids), dtype=torch.long, device=student_device,
-                ).reshape(-1)
-                if ids_tensor.numel() < G:
-                    ids_tensor = torch.nn.functional.pad(
-                        ids_tensor, (0, G - ids_tensor.numel()),
-                    )
-                elif ids_tensor.numel() > G:
-                    ids_tensor = ids_tensor[:G]
-            else:
-                ids_tensor = torch.empty(G, dtype=torch.long, device=student_device)
-            dist.broadcast(ids_tensor, src=0)
+            flat_ids = sampled_ids
+            if isinstance(flat_ids, list) and flat_ids \
+                    and isinstance(flat_ids[0], (list, tuple)):
+                flat_ids = [t for sub in flat_ids for t in sub]
+            ids_tensor = torch.tensor(
+                list(flat_ids), dtype=torch.long, device=student_device,
+            ).reshape(-1)
+            if ids_tensor.numel() < G:
+                ids_tensor = torch.nn.functional.pad(
+                    ids_tensor, (0, G - ids_tensor.numel()),
+                )
+            elif ids_tensor.numel() > G:
+                ids_tensor = ids_tensor[:G]
             sampled_ids_tensor = ids_tensor.unsqueeze(0)
 
             try:
-                out = opd_step_ddp(
+                out = opd_step(
                     teacher_client, student, processor, batch,
                     args.prompt_template, cfg, student_device,
                     sampled_ids_tensor, G,
                 )
             except torch.cuda.OutOfMemoryError as oom_err:
-                if is_rank0:
-                    try:
-                        n_dev = torch.cuda.device_count()
-                        lines = []
-                        for i in range(n_dev):
-                            free_b, total_b = torch.cuda.mem_get_info(i)
-                            alloc_b = torch.cuda.memory_allocated(i)
-                            res_b = torch.cuda.memory_reserved(i)
-                            lines.append(
-                                f"cuda:{i} free={free_b/1e9:.1f}G "
-                                f"alloc={alloc_b/1e9:.1f}G "
-                                f"reserved={res_b/1e9:.1f}G "
-                                f"total={total_b/1e9:.1f}G"
-                            )
-                        print(f"[oom] {oom_err}; " + " | ".join(lines), flush=True)
-                    except Exception:
-                        print(f"[oom] {oom_err}", flush=True)
+                try:
+                    free_b, total_b = torch.cuda.mem_get_info(student_device)
+                    alloc_b = torch.cuda.memory_allocated(student_device)
+                    res_b = torch.cuda.memory_reserved(student_device)
+                    print(f"[oom] {oom_err}; "
+                          f"{student_device} free={free_b/1e9:.1f}G "
+                          f"alloc={alloc_b/1e9:.1f}G "
+                          f"reserved={res_b/1e9:.1f}G "
+                          f"total={total_b/1e9:.1f}G", flush=True)
+                except Exception:
+                    print(f"[oom] {oom_err}", flush=True)
                 torch.cuda.empty_cache()
                 continue
             except Exception as e:
-                if is_rank0:
-                    import traceback as _tb
-                    print(f"[err ] opd_step_ddp failed: "
-                          f"{type(e).__name__}: {e}", flush=True)
-                    _tb.print_exc()
+                import traceback as _tb
+                print(f"[err ] opd_step failed: "
+                      f"{type(e).__name__}: {e}", flush=True)
+                _tb.print_exc()
                 torch.cuda.empty_cache()
                 continue
             if out is None:
                 continue
             loss, kl_val, nll_val = out
             (loss / args.grad_accum).backward()
-            metric_tensor = torch.tensor(
-                [loss.item(), kl_val.item(), nll_val.item()],
-                device=student_device,
-            )
-            dist.all_reduce(metric_tensor, op=dist.ReduceOp.SUM)
-            metric_tensor /= world_size
-            log_loss += metric_tensor[0].item()
-            log_kl += metric_tensor[1].item()
-            log_nll += metric_tensor[2].item()
+            log_loss += loss.item()
+            log_kl += kl_val.item()
+            log_nll += nll_val.item()
             log_n += 1
             global_step += 1
             accum_count += 1
@@ -707,18 +647,18 @@ def train(args):
                                                      cfg.grad_clip)
                 optim.step()
                 optim.zero_grad()
-                if is_rank0 and inproc_sampler is not None \
+                if inproc_sampler is not None \
                         and args.reload_every \
                         and (accum_count // args.grad_accum) % args.reload_every == 0:
                     try:
-                        t_reload = inproc_sampler.reload_weights(student.module)
+                        t_reload = inproc_sampler.reload_weights(student)
                         print(f"[sync ] reload_student_weights: {t_reload:.2f}s",
                               flush=True)
                     except Exception as e:
                         print(f"[sync ] reload_weights failed: "
                               f"{type(e).__name__}: {e}", flush=True)
 
-            if is_rank0 and global_step % args.log_steps == 0:
+            if global_step % args.log_steps == 0:
                 avg_loss = log_loss / max(log_n, 1)
                 avg_kl = log_kl / max(log_n, 1)
                 avg_nll = log_nll / max(log_n, 1)
@@ -742,7 +682,6 @@ def train(args):
                         "sft_alpha": float(cfg.sft_alpha),
                         "qps": float(qps),
                         "lr": float(cur_lr),
-                        "world_size": int(world_size),
                         "timestamp": _dt.datetime.utcnow().isoformat() + "Z",
                     }
                     train_log_fp.write(_json.dumps(record, ensure_ascii=False) + "\n")
@@ -760,17 +699,15 @@ def train(args):
                 stop = True
                 break
 
-    if is_rank0:
-        student.module.save_pretrained(out_dir)
-        processor.save_pretrained(out_dir)
-        print(f"\n[done] final weights saved to {out_dir}", flush=True)
-    dist.barrier()
+    student.save_pretrained(out_dir)
+    processor.save_pretrained(out_dir)
+    print(f"\n[done] final weights saved to {out_dir}", flush=True)
 
     if tb_writer is not None:
         tb_writer.flush()
         tb_writer.close()
 
-    if is_rank0 and inproc_sampler is not None:
+    if inproc_sampler is not None:
         try:
             inproc_sampler.shutdown()
             print("[shutdown] in-proc vLLM sampler stopped", flush=True)
@@ -784,15 +721,14 @@ def train(args):
         except Exception:
             pass
 
-    dist.destroy_process_group()
     return 0
 
-def opd_step_ddp(teacher_client, student, processor, batch, prompt_template,
+def opd_step(teacher_client, student, processor, batch, prompt_template,
                   cfg, student_device, sampled_ids_tensor, G):
     from qwen_vl_utils import process_vision_info
     if len(batch) != 1:
         raise RuntimeError(
-            f"opd_step_ddp requires batch_size=1 (got {len(batch)}).")
+            f"opd_step requires batch_size=1 (got {len(batch)}).")
     record = batch[0]
     pdf_path = record["pdf_file"]
     page_num = record["page"]
@@ -973,12 +909,6 @@ def main() -> int:
                         help="How often (in optimizer steps) to push the "
                              "trained student weights back into the vLLM "
                              "sampler (in-process). Default 1.")
-    parser.add_argument("--student-trainer-gpus", default=None,
-                        help="Diagnostic only — the actual trainer ranks "
-                             "are set by torchrun's LOCAL_RANK. Kept so "
-                             "the launcher can pass it; ignored in v4.")
-    parser.add_argument("--master-port", default="29501",
-                        help="DDP master port for torchrun rendezvous.")
 
     parser.add_argument("--teacher-render-dpi", type=int, default=100)
     parser.add_argument("--student-render-dpi", type=int, default=40)
@@ -1012,7 +942,8 @@ def main() -> int:
     parser.add_argument("--no-train-log-jsonl", action="store_true")
     parser.add_argument("--tb-dir", default="")
     add_config_args(parser)
-    args = parse_with_config(parser, default_config='configs/distill_v4.yaml')
+    args = parse_with_config(parser, default_config='configs/config.yaml',
+                             section="distill")
     require_paths(args, ['manifest', 'student_model', 'output_dir'])
     if not torch.cuda.is_available():
         print("[error] CUDA required.", file=sys.stderr)

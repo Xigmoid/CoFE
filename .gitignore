@@ -1,5 +1,5 @@
 # --- Local machine-specific config (keep your real paths out of git) --------
-configs/paths.local.yaml
+configs/config.local.yaml
 
 # --- Runtime artifacts ------------------------------------------------------
 runs/

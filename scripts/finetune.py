@@ -416,7 +416,7 @@ def main():
                         choices=["bfloat16", "float16", "float32"])
     parser.add_argument("--gradient_checkpointing", action="store_true")
     add_config_args(parser)
-    args = parse_with_config(parser, default_config='configs/finetuning.yaml')
+    args = parse_with_config(parser, default_config='configs/config.yaml', section="finetune")
     require_paths(args, ['student_init', 'data_path', 'output_dir'])
     dtype = {
         "bfloat16": torch.bfloat16,

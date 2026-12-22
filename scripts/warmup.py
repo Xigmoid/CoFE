@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import importlib
 import json
 import os
-import shutil
 import sys
+import time
 from pathlib import Path
 
 from cofe.config import add_config_args, parse_with_config, require_paths
@@ -16,45 +14,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from cofe.patching import install_user_files
+from cofe.patching import install_user_files, restore_upstream
 install_user_files()
-
-def _install_v2_files() -> tuple[Path, Path]:
-    import transformers
-    hf_dir = Path(transformers.__file__).resolve().parent / "models" / "qwen3_vl"
-    target = hf_dir / "modeling_qwen3_vl.py"
-    v2_src = PROJECT_ROOT / "model" / "modeling_qwen3_vl_v2.py"
-    if not v2_src.exists():
-        raise FileNotFoundError(f"v2 file missing: {v2_src}")
-    backup = hf_dir / f"modeling_qwen3_vl.py.v1bak.{hashlib.md5(str(hf_dir).encode()).hexdigest()[:8]}"
-    backup.parent.mkdir(parents=True, exist_ok=True)
-    if not backup.exists():
-        shutil.copy2(target, backup)
-    shutil.copy2(v2_src, target)
-    pycache = hf_dir / "__pycache__"
-    if pycache.exists():
-        shutil.rmtree(pycache)
-    importlib.invalidate_caches()
-    for m in list(sys.modules):
-        if "qwen3_vl" in m:
-            del sys.modules[m]
-    print(f"[warmup-v2] installed v2 file: {v2_src} -> {target}")
-    print(f"[warmup-v2] v1 backup       : {backup}")
-    return backup, target
-
-def _restore_v1(backup: Path, target: Path) -> None:
-    if backup.exists():
-        shutil.copy2(backup, target)
-        pycache = target.parent / "__pycache__"
-        if pycache.exists():
-            shutil.rmtree(pycache)
-        importlib.invalidate_caches()
-        for m in list(sys.modules):
-            if "qwen3_vl" in m:
-                del sys.modules[m]
-        print(f"[warmup-v2] restored v1 from {backup}")
-
-V1_BACKUP, V1_TARGET = _install_v2_files()
 
 import torch
 from transformers import TrainerCallback, TrainingArguments
@@ -70,6 +31,29 @@ from cofe.common import (
 )
 
 DEFAULT_LORA_RANK = 64
+
+def verify_full_model_on_disk(ckpt_dir: Path) -> dict:
+    """Cheap on-disk sanity checks for a merged checkpoint directory."""
+    results = {}
+    cfg = ckpt_dir / "config.json"
+    results["config.json exists"] = cfg.exists()
+    if cfg.exists():
+        try:
+            with open(cfg) as f:
+                results["config.json has model_type"] = (
+                    "model_type" in json.load(f)
+                )
+        except Exception as e:
+            results["config.json readable"] = f"FAIL: {e!r}"
+    weights = [(ckpt_dir / f"model.{ext}") for ext in ("safetensors", "bin")]
+    results["model weights exist"] = any(p.exists() for p in weights)
+    results["processor files exist"] = any(
+        (ckpt_dir / name).exists()
+        for name in ("processor_config.json", "preprocessor_config.json",
+                     "tokenizer_config.json")
+    )
+    return results
+
 
 def main():
     parser = argparse.ArgumentParser(
@@ -150,13 +134,16 @@ def main():
     parser.add_argument(
         "--log_dir", default=None,
         help="Where Trainer writes TensorBoard events + the "
-             "per-step `train.log`. Default: <output_dir>/logs. "
-             "Pass an absolute path to keep all sweep runs side-by-side "
-             "for comparison (e.g. "
-             "<path_to_cofe_ckpt_dir>).",
+             "per-step `train.log`. Default: <output_dir>/logs. ",
+    )
+    parser.add_argument(
+        "--inference_after", action="store_true",
+        help="After training and saving, run a 3-sample greedy inference "
+             "to verify the output is non-degenerate. Recommended ON.",
     )
     add_config_args(parser)
-    args = parse_with_config(parser, default_config='configs/warmup.yaml')
+    args = parse_with_config(parser, default_config='configs/config.yaml',
+                             section="warmup")
     require_paths(args, ['model_path', 'data_path', 'output_dir'])
     dtype = {
         "bfloat16": torch.bfloat16,
@@ -166,7 +153,7 @@ def main():
 
     os.makedirs(args.output_dir, exist_ok=True)
 
-    print(f"[warmup-v2] Loading model from {args.model_path} "
+    print(f"[warmup] Loading model from {args.model_path} "
           f"(dtype={args.dtype}, lora_rank={args.lora_rank}) ...")
     model, processor, _ = load_model_and_processor(
         args.model_path, dtype=dtype, device_map=args.device_map,
@@ -174,12 +161,12 @@ def main():
     init_low_res_merger_from_merger(model)
     counts = freeze_for_warmup_v2(model)
     print(
-        f"[warmup-v2] params after freeze: "
+        f"[warmup] params after freeze: "
         f"trainable={counts['trainable']/1e6:.2f}M, "
         f"frozen={counts['frozen']/1e6:.2f}M"
     )
 
-    print("[warmup-v2] model + processor hyperparams:")
+    print("[warmup] model + processor hyperparams:")
     try:
         visual = model.model.visual
         vcfg = visual.config
@@ -217,7 +204,7 @@ def main():
         bias="none",
         target_modules=target_re,
     )
-    print(f"[warmup-v2] Wrapping model with peft "
+    print(f"[warmup] Wrapping model with peft "
           f"(rank={args.lora_rank}, alpha={args.lora_alpha}, "
           f"dropout={args.lora_dropout}) on {branch_label} ...")
     model = get_peft_model(model, peft_cfg)
@@ -227,14 +214,14 @@ def main():
         if ("query_extractor" in n) or ("low_res_merger" in n) or ("lo_out_norm" in n):
             p.requires_grad = True
             re_enabled += p.numel()
-    print(f"[warmup-v2] re-enabled {re_enabled/1e6:.2f}M new-module params "
+    print(f"[warmup] re-enabled {re_enabled/1e6:.2f}M new-module params "
           f"(query_extractor + low_res_merger + lo_out_norm)")
 
     if args.gradient_checkpointing:
         if hasattr(model, "enable_input_require_grads"):
             model.enable_input_require_grads()
         model.gradient_checkpointing_enable()
-        print("[warmup-v2] gradient checkpointing enabled")
+        print("[warmup] gradient checkpointing enabled")
 
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     frozen    = sum(p.numel() for p in model.parameters() if not p.requires_grad)
@@ -243,14 +230,14 @@ def main():
         if ("lora_A" in n or "lora_B" in n) and p.requires_grad
     )
     print(
-        f"[warmup-v2] final: trainable={trainable/1e6:.2f}M, "
+        f"[warmup] final: trainable={trainable/1e6:.2f}M, "
         f"frozen={frozen/1e6:.2f}M, trainable_lora={lora_only/1e6:.2f}M"
     )
 
     samples = load_jsonl(args.data_path)
     if args.n_samples and args.n_samples > 0:
         samples = samples[: args.n_samples]
-    print(f"[warmup-v2] loaded {len(samples)} samples from {args.data_path} "
+    print(f"[warmup] loaded {len(samples)} samples from {args.data_path} "
           f"(n_samples cap={args.n_samples})")
     train_dataset = DualBranchVLDataset(
         samples=samples,
@@ -313,7 +300,7 @@ def main():
     log_dir_v2 = args.log_dir or os.path.join(args.output_dir, "logs")
     log_path_v2 = Path(log_dir_v2) / "train.log"
     log_callback_v2 = _JsonlStepLogV2(log_path_v2)
-    print(f"[warmup-v2] step-log -> {log_path_v2}")
+    print(f"[warmup] step-log -> {log_path_v2}")
 
     trainer = DualBranchTrainer(
         model=model,
@@ -325,32 +312,105 @@ def main():
         callbacks=[log_callback_v2],
     )
 
-    print("[warmup-v2] starting training ...")
+    print("[warmup] starting training ...")
+    t_start = time.time()
     trainer.train()
 
     final_dir = os.path.join(args.output_dir, "final")
     os.makedirs(final_dir, exist_ok=True)
+    all_ok = True
     if args.skip_save:
-        print("[warmup-v2] --skip_save set, skipping model checkpoint and "
+        print("[warmup] --skip_save set, skipping model checkpoint and "
               "processor save. Training finished.")
     else:
-        print(f"[warmup-v2] merging LoRA into base for self-contained save ...")
+        print(f"[warmup] merging LoRA into base for self-contained save ...")
         model = model.merge_and_unload()
-        print(f"[warmup-v2] saving merged model to {final_dir} ...")
+        print(f"[warmup] saving merged model to {final_dir} ...")
         model.save_pretrained(final_dir, safe_serialization=True)
         processor.save_pretrained(final_dir)
-        with open(os.path.join(final_dir, "warmup_v2_args.json"), "w") as f:
+        with open(os.path.join(final_dir, "warmup_args.json"), "w") as f:
             json.dump(vars(args), f, indent=2)
-        print(f"[warmup-v2] done. Saved to {final_dir}")
-        print(f"[warmup-v2] -> Inference: python train/inference_v2.py "
+        print(f"[warmup] done. Saved to {final_dir}")
+        print(f"[warmup] -> Inference: python scripts/run_inference.py "
               f"--ckpt_dir {final_dir}")
+
+        print()
+        print("[warmup] verifying saved checkpoint:")
+        results = verify_full_model_on_disk(Path(final_dir))
+        for check, status in results.items():
+            ok = status is True
+            all_ok &= ok
+            print(f"  [{'OK' if ok else 'FAIL'}] {check}: {status}")
+        if not all_ok:
+            print("[warmup] ⚠ save verification FAILED — do NOT scale up "
+                  "until this is fixed.")
+        else:
+            print("[warmup] ✓ save verification passed — full model on disk")
+
+    if args.inference_after and not args.skip_save:
+        print()
+        print("[warmup] running 3-sample inference sanity check ...")
+        try:
+            import random
+            from cofe.viz import build_lo_res_smart, truncate_for_display
+            from PIL import Image
+            model.eval()
+            rng = random.Random(0)
+            picked = rng.sample(
+                list(train_dataset.samples), min(3, len(train_dataset.samples))
+            )
+            for i, sample in enumerate(picked):
+                try:
+                    image = Image.open(sample.image_path).convert("RGB")
+                    lo_image = build_lo_res_smart(processor, image)
+                    prompt_text = processor.apply_chat_template(
+                        sample.messages, tokenize=False, add_generation_prompt=True,
+                    )
+                    text_in, vis_in = processor(
+                        text=[prompt_text], images=[image], images_low=[lo_image],
+                        return_tensors="pt", padding=True, truncation=True,
+                    )
+                    text_in = {k: v.to(model.device) for k, v in text_in.items()
+                               if torch.is_tensor(v)}
+                    vis_in = {k: v.to(model.device) for k, v in vis_in.items()
+                              if torch.is_tensor(v)}
+                    inputs = {**text_in, **vis_in}
+                    with torch.no_grad():
+                        gen = model.generate(
+                            **inputs, max_new_tokens=64,
+                            do_sample=False, num_beams=1,
+                        )
+                    prompt_len = text_in["input_ids"].shape[1]
+                    output = processor.tokenizer.decode(
+                        gen[0, prompt_len:], skip_special_tokens=True
+                    )
+                    gt = sample.response.strip()
+                    pred = output.strip()
+                    print(f"  sample {i+1}: {truncate_for_display(gt, 60)!r}")
+                    print(f"  output  : {truncate_for_display(pred, 60)!r}")
+                    if not pred:
+                        print("  ⚠ empty output — model produced nothing")
+                    elif len(set(pred.split())) <= 2 and len(pred.split()) > 4:
+                        print(f"  ⚠ output looks like a loop "
+                              f"({len(pred.split())} tokens, "
+                              f"{len(set(pred.split()))} unique)")
+                    print()
+                except Exception as e:
+                    print(f"  sample {i+1}: ERROR {type(e).__name__}: {e}")
+        except Exception as e:
+            print(f"[warmup] inference sanity check failed: "
+                  f"{type(e).__name__}: {e}")
+
+    elapsed = time.time() - t_start
+    print()
+    print("=" * 78)
+    print(f" warmup done: {elapsed/60:.1f} min total ".center(78, "="))
+    print("=" * 78)
+    print(f"  ckpt: {final_dir}")
+    print(f"  save verify: {'PASS' if all_ok else 'FAIL/SKIPPED'}")
 
 if __name__ == "__main__":
     try:
         main()
     finally:
-        if os.environ.get("QWENVL_KEEP_MODIFIED") != "1":
-            try:
-                _restore_v1(V1_BACKUP, V1_TARGET)
-            except Exception as e:
-                print(f"[warmup-v2] WARN: failed to restore v1: {type(e).__name__}: {e}")
+        restore_upstream()

@@ -24,11 +24,11 @@ materialised into a local cache via `--image_cache_dir` (content-addressed).
 
 ## Building the manifest
 
-Set the raw parquet locations in `configs/paths.yaml`
+Set the raw parquet locations in `configs/config.yaml`
 (`paths.data.raw_dirs`), then:
 
 ```bash
-python scripts/prepare_dataset.py            # uses configs/prepare_dataset.yaml
+python scripts/prepare_dataset.py            # uses configs/config.yaml (prepare section)
 ```
 
 This writes:
@@ -39,7 +39,7 @@ This writes:
 └── images/<dataset>/  # pre-resized page JPEGs (long side <= max_side)
 ```
 
-`max_side` in `configs/prepare_dataset.yaml` should match the student's
+`max_side` in `configs/config.yaml (prepare section)` should match the student's
 training resolution (default 448 px).
 
 ## Stage-I overfit check
@@ -47,7 +47,7 @@ training resolution (default 448 px).
 Before the full warm-up, run the mini warm-up on a small slice:
 
 ```bash
-python scripts/mini_warmup.py    # uses configs/mini_warmup.yaml
+python scripts/warmup.py --set max_steps=100 --set n_samples=1000   # smoke run
 ```
 
 It auto-subsamples `--n_samples` rows and verifies the dual-branch pipeline

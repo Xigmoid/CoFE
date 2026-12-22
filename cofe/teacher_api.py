@@ -6,8 +6,9 @@ Stage-2 (LLM-only SFT) needs a *teacher* signal to anchor the student
 against catastrophic forgetting.  Instead of instantiating a second copy
 of the teacher model on-device (expensive in memory and time), the
 trainer queries an OpenAI-compatible chat-completion service that
-exposes the teacher model, e.g. ``http://<teacher-host>:8001/v1``
-(configure via ``configs/paths.yaml`` or ``configs/finetuning.yaml``).
+exposes the teacher model.  The endpoint and model name are *not*
+hardcoded anywhere — set them in the ``teacher:`` section of
+``configs/config.yaml``.
 
 The two functions the trainer cares about:
 
@@ -69,10 +70,15 @@ class TeacherAPIError(RuntimeError):
 
 @dataclass
 class TeacherAPIConfig:
-    """Connection + sampling parameters for the remote teacher."""
+    """Connection + sampling parameters for the remote teacher.
 
-    base_url: str = "http://<teacher-host>:8001/v1"
-    model: str = "<teacher-model-name>"
+    ``base_url`` / ``model_name`` must be provided via
+    ``configs/config.yaml`` (``teacher:`` section) — no endpoint is
+    hardcoded anywhere in the code.
+    """
+
+    base_url: str = ""
+    model: str = ""
     api_key: str | None = None
     timeout_s: float = 60.0
     max_retries: int = 3
@@ -81,6 +87,18 @@ class TeacherAPIConfig:
     top_logprobs_k: int = 20
     logprob_floor: float = 1e-6
     request_delay_s: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not self.base_url:
+            raise ValueError(
+                "TeacherAPIConfig.base_url is empty — set the "
+                "`teacher.base_url` entry in configs/config.yaml."
+            )
+        if not self.model:
+            raise ValueError(
+                "TeacherAPIConfig.model is empty — set the "
+                "`teacher.model_name` entry in configs/config.yaml."
+            )
 
 
 # ---------------------------------------------------------------------------

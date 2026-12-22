@@ -1,33 +1,36 @@
-"""YAML-driven configuration for all CoFE entry points.
+"""Single-file YAML configuration for all CoFE entry points.
 
 Design
 ------
+
+``configs/config.yaml`` is the only configuration file.  It holds a
+shared ``paths`` section, a shared ``teacher`` section (endpoint and
+credentials for the remote teacher API), and one section per entry
+point (``prepare``, ``warmup``, ``finetune``, ``distill``,
+``teacher_logprobs``, ``inference``).
+
 Every entry point under ``scripts/`` accepts ``--config <yaml>`` plus
-``--set key=value`` overrides.  Two layers of YAML are combined:
+``--set key=value`` overrides, and reads its own section:
 
-1. ``configs/paths.yaml`` -- the *only* place where machine-specific
-   locations (model directories, datasets, output roots) live.  It is
-   meant to be edited by the user (or overridden per run).
-2. ``configs/<stage>.yaml`` -- per-stage defaults.  Values may reference
-   the paths file through ``${paths.models.student}`` style placeholders.
+.. code-block:: python
 
-Precedence (lowest to highest)::
+    args = parse_with_config(parser, default_config="configs/config.yaml",
+                             section="warmup")
 
-    built-in argparse defaults  <  stage YAML  <  --set overrides  <  CLI flags
+Values may reference other entries through ``${paths.manifest}`` style
+placeholders.  Precedence (lowest to highest)::
+
+    built-in argparse defaults  <  section YAML  <  --set  <  CLI flags
 
 ``build_parser()`` functions keep their argparse definitions as the
-single schema description; the YAML simply feeds ``parser.set_defaults``
-so that ``--help`` still documents every option.
-
-No real filesystem paths are hardcoded anywhere in the package: run
-``python scripts/<entry>.py --help`` after editing ``configs/paths.yaml``
-and everything resolves from there.
+schema; the YAML simply feeds ``parser.set_defaults`` so ``--help``
+still documents every option.  No real filesystem paths or API
+endpoints are hardcoded anywhere in the package.
 """
 
 from __future__ import annotations
 
 import argparse
-import copy
 import sys
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -50,7 +53,7 @@ def repo_root() -> Path:
 
 
 CONFIG_DIR = repo_root() / "configs"
-PATHS_CONFIG = CONFIG_DIR / "paths.yaml"
+DEFAULT_CONFIG = CONFIG_DIR / "config.yaml"
 
 
 # --------------------------------------------------------------------------
@@ -76,33 +79,6 @@ def _lookup(table: Mapping[str, Any], dotted: str) -> Any:
     return cur
 
 
-def interpolate(obj: Any, table: Mapping[str, Any], _depth: int = 0) -> Any:
-    """Recursively expand ``${a.b.c}`` placeholders against ``table``.
-
-    Placeholders may be embedded in strings (e.g.
-    ``${paths.output_root}/stage1``).  Up to 8 levels of chained
-    references are followed so paths.yaml entries can reference each
-    other.
-    """
-    if _depth > 8:
-        raise ValueError("config placeholder nesting too deep (cycle?)")
-    if isinstance(obj, str):
-        out = obj
-        for _ in range(8):
-            if not isinstance(out, str) or "${" not in out:
-                break
-            new = _expand_str(out, table, _depth)
-            if new == out:
-                break
-            out = new
-        return out if isinstance(out, str) else out
-    if isinstance(obj, dict):
-        return {k: interpolate(v, table, _depth + 1) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [interpolate(v, table, _depth + 1) for v in obj]
-    return obj
-
-
 def _expand_str(s: str, table: Mapping[str, Any], depth: int) -> str:
     start = s.find("${")
     while start != -1:
@@ -110,7 +86,7 @@ def _expand_str(s: str, table: Mapping[str, Any], depth: int) -> str:
         if end == -1:
             break
         ref = s[start + 2:end]
-        val = interpolate(_lookup(table, ref), table, depth + 1)
+        val = _resolve(_lookup(table, ref), table, depth + 1)
         val_s = "" if val is None else str(val)
         if start == 0 and end == len(s) - 1:
             return val  # whole-string reference keeps the native type
@@ -119,62 +95,31 @@ def _expand_str(s: str, table: Mapping[str, Any], depth: int) -> str:
     return s
 
 
-def _coerce(s: str) -> Any:
-    """Best-effort scalar coercion for values assembled from fragments."""
-    if not isinstance(s, str):
-        return s
-    low = s.lower()
-    if low in ("true", "yes"):
-        return True
-    if low in ("false", "no"):
-        return False
-    if low in ("null", "none"):
-        return None
-    try:
-        return int(s)
-    except ValueError:
-        pass
-    try:
-        return float(s)
-    except ValueError:
-        pass
-    return s
+def _resolve(obj: Any, table: Mapping[str, Any], depth: int = 0) -> Any:
+    if depth > 8:
+        raise ValueError("config placeholder nesting too deep (cycle?)")
+    if isinstance(obj, str):
+        return _expand_str(obj, table, depth)
+    if isinstance(obj, dict):
+        return {k: _resolve(v, table, depth + 1) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_resolve(v, table, depth + 1) for v in obj]
+    return obj
 
 
-def load_paths(paths_file: str | Path | None = None) -> dict:
-    """Load ``paths.yaml`` and resolve internal ``${paths.*}`` references."""
-    raw = load_yaml(paths_file or PATHS_CONFIG)
-    return interpolate(raw, raw)
+def load_config(path: str | Path | None = None) -> dict:
+    """Load the config file and resolve internal ``${...}`` references."""
+    raw = load_yaml(path or DEFAULT_CONFIG)
+    return _resolve(raw, raw)
 
 
-def load_stage_config(
-    stage_file: str | Path,
-    paths_file: str | Path | None = None,
-) -> dict:
-    """Load a stage config, resolving ``${...}`` against ``paths.yaml``.
-
-    A flat mapping is expected; nested sections are flattened with ``__``
-    separators so they can still target argparse dests like
-    ``teacher.base_url`` (useful for grouping).
-    """
-    paths = load_paths(paths_file)
-    table: dict[str, Any] = {"paths": paths.get("paths", paths)}
-    raw = load_yaml(stage_file)
-    flat: dict[str, Any] = {}
-
-    def _flatten(prefix: str, obj: Any) -> None:
-        if isinstance(obj, Mapping):
-            for k, v in obj.items():
-                key = f"{prefix}.{k}" if prefix else str(k)
-                if isinstance(v, Mapping):
-                    _flatten(key, v)
-                else:
-                    flat[key] = v
-
-    _flatten("", raw)
-    flat = interpolate(flat, table)
-    # nested section keys ("a.b") become argparse dests with underscores
-    return {k.replace(".", "__"): v for k, v in flat.items()}
+def get_section(path: str | Path | None, section: str) -> dict:
+    """Return one section of the config file (interpolated, flat)."""
+    cfg = load_config(path)
+    data = cfg.get(section, {})
+    if not isinstance(data, Mapping):
+        raise ValueError(f"config section {section!r} must be a mapping")
+    return dict(data)
 
 
 # --------------------------------------------------------------------------
@@ -225,19 +170,22 @@ def parse_with_config(
     parser: argparse.ArgumentParser,
     argv: Sequence[str] | None = None,
     default_config: str | Path | None = None,
+    section: str | None = None,
 ) -> argparse.Namespace:
-    """Parse ``argv`` with YAML-backed defaults.
+    """Parse ``argv`` with YAML-backed defaults from ``configs/config.yaml``.
 
-    Order of application: parser defaults -> stage YAML -> ``--set`` ->
-    explicit CLI flags.  Unknown top-level YAML keys are ignored (they
-    may target other entry points sharing the same file).
+    ``section`` selects which top-level mapping of the config file feeds
+    ``parser.set_defaults`` (e.g. ``"warmup"``).  Order of application:
+    parser defaults -> section YAML -> ``--set`` -> explicit CLI flags.
+    Unknown YAML keys are ignored (they may target other entry points
+    sharing the same file).
     """
     argv = list(sys.argv[1:] if argv is None else argv)
     cfg_path, overrides = _extract_global_opts(argv)
     chosen = cfg_path or default_config
 
     if chosen is not None:
-        cfg = load_stage_config(chosen)
+        cfg = get_section(chosen, section) if section else load_config(chosen)
         known = _parser_dests(parser)
         parser.set_defaults(**{k: v for k, v in cfg.items() if k in known})
 
@@ -262,8 +210,8 @@ def add_config_args(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("configuration")
     group.add_argument(
         "--config", default=None, metavar="YAML",
-        help=f"stage YAML to load defaults from (default: see script; "
-             f"paths resolved via {PATHS_CONFIG.name})",
+        help="config YAML to load defaults from "
+             f"(default: {DEFAULT_CONFIG.name})",
     )
     group.add_argument(
         "--set", action="append", default=[], metavar="KEY=VALUE",
@@ -278,6 +226,6 @@ def require_paths(args: argparse.Namespace, fields: Iterable[str]) -> None:
         raise SystemExit(
             "missing required path option(s): "
             + ", ".join(f"--{f.replace('_', '-')}" for f in missing)
-            + "\nSet them in configs/paths.yaml + your stage config, "
-            "or pass them on the command line."
+            + "\nSet them in configs/config.yaml, or pass them on the "
+            "command line."
         )

@@ -107,7 +107,7 @@ def main():
         choices=["bfloat16", "float16", "float32"],
     )
     add_config_args(parser)
-    args = parse_with_config(parser, default_config='configs/inference.yaml')
+    args = parse_with_config(parser, default_config='configs/config.yaml', section="inference")
     require_paths(args, ['ckpt_dir', 'data_path'])
     dtype = {
         "bfloat16": torch.bfloat16,
