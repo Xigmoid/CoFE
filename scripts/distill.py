@@ -11,7 +11,12 @@ import io
 from dataclasses import dataclass
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from cofe.config import add_config_args, parse_with_config, require_paths
+
 from glob import glob
 from contextlib import nullcontext as _nullcontext
 
