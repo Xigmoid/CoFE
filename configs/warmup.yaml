@@ -1,0 +1,43 @@
+# =============================================================================
+# scripts/warmup.py — Stage I: representation warm-up
+# (LoRA on the low-res ViT branch + full-rank new modules)
+# =============================================================================
+
+model_path: ${paths.models.student}
+data_path: ${paths.data.manifest}
+output_dir: ${paths.output_root}/stage1_warmup
+# log_dir: null   # default: <output_dir>/logs
+
+# ---- data / budget ----
+n_samples: -1          # -1 = use all
+max_steps: 5000
+epochs: 1
+max_length: 2048
+
+# ---- optimisation ----
+batch_size: 2
+grad_accum: 8
+lr: 1.0e-4
+weight_decay: 0.01
+warmup_ratio: 0.05
+max_grad_norm: 1.0
+
+# ---- LoRA (visual low-res branch) ----
+lora_rank: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_branch: lo        # lo | hi | both
+
+# ---- fusion gate annealing ----
+gate_warmup_steps: 500
+
+# ---- checkpointing / logging ----
+save_steps: 500
+logging_steps: 5
+skip_save: false
+log_dir: null          # default: <output_dir>/logs
+
+# ---- runtime ----
+device_map: auto
+dtype: bfloat16
+gradient_checkpointing: true

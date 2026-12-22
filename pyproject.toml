@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cofe"
+version = "0.2.0"
+description = "CoFE: Coarse-plus-Fine Encoding for Visual Document Understanding (AAAI 2027)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "CoFE authors" }]
+keywords = ["multimodal", "document-understanding", "vision-language", "distillation"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Repository = "https://github.com/Xigmoid/CoFE"
+
+[project.optional-dependencies]
+train = ["peft>=0.13", "tensorboard"]
+dev = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["cofe"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

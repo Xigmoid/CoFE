@@ -1,0 +1,41 @@
+# --- Local machine-specific config (keep your real paths out of git) --------
+configs/paths.local.yaml
+
+# --- Runtime artifacts ------------------------------------------------------
+runs/
+data/
+*.log
+logs/
+wandb/
+tb/
+*_image_cache/
+.teacher_logprob_cache/
+
+# Checkpoints & large model artefacts
+*.safetensors
+*.bin
+*.pt
+*.pth
+checkpoint-*/
+
+# --- Python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Editors / OS -----------------------------------------------------------
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# --- Patch-system backups (cofe.patching) -----------------------------------
+.hf_qwen3vl_backup_*/

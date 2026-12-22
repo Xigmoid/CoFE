@@ -1,0 +1,62 @@
+# =============================================================================
+# scripts/distill_v4.py — recommended on-policy distillation:
+# vLLM-served student (GPU 0) + FSDP trainer (remaining GPUs) +
+# remote teacher via OpenAI-compatible API.  Needs >= 2 visible GPUs.
+# The multi-GPU launcher is scripts/run_distill_v4.sh.
+# =============================================================================
+
+manifest: ${paths.data.manifest}
+student_model: ${paths.models.student}
+output_dir: ${paths.output_root}/distill_v4
+max_samples: 0          # 0 = use all
+
+# ---- remote teacher ----
+teacher_base_url: ${paths.teacher_api.base_url}
+teacher_api_key: ${paths.teacher_api.api_key}
+teacher_model_name: ${paths.teacher_api.model_name}
+teacher_max_retries: 3
+teacher_request_timeout: 60.0
+
+# ---- vLLM rollout engine ----
+vllm_student_gpu: cuda:0
+vllm_student_mem_util: 0.7
+vllm_max_model_len: 16384
+reload_every: 1
+
+# ---- trainer placement (run_distill_v4.sh fills these automatically) ----
+student_trainer_gpus: null   # null -> all GPUs except vllm_student_gpu
+master_port: "29501"
+
+# ---- dual-resolution rendering ----
+teacher_render_dpi: 100
+student_render_dpi: 40
+
+# ---- sampling / loss ----
+prompt_template: null   # null = built-in default OCR prompt
+max_new_tokens: 64
+sampling_temperature: 1.0
+kl_temperature: 1.0
+kl_mode: reverse
+kl_topk: 0              # 0 = full-vocab
+sft_alpha: 0.0
+
+# ---- optimisation ----
+grad_clip: 1.0
+epochs: 2
+max_steps: 0            # 0 = derive from epochs
+batch_size: 1
+grad_accum: 8
+lr: 5.0e-6
+weight_decay: 0.0
+num_workers: 0
+
+# ---- checkpointing / logging ----
+save_steps: 0           # 0 = only final
+log_steps: 5
+no_train_log_jsonl: false
+tb_dir: null            # default: <output_dir>/tb
+
+# ---- runtime ----
+dtype: bf16
+attn_impl: flash_attention_2
+grad_ckpt: true

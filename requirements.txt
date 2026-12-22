@@ -1,0 +1,21 @@
+# Core (pinned against the tested pair: torch 2.8 + transformers 4.57.0.dev0
+# — the patched qwen3_vl files shadow `transformers/models/qwen3_vl/` and
+# rely on that file layout; newer/older releases may need the compatibility
+# shims in cofe/patching.py, which cover transformers >= 4.56).
+torch>=2.6
+transformers>=4.56
+accelerate>=1.0
+pillow>=10.0
+PyYAML>=6.0
+pyarrow>=16.0
+numpy
+
+# Stage I / II training
+peft>=0.13
+tensorboard
+
+# On-policy distillation (scripts/distill_v4.py)
+vllm>=0.9; platform_system == "Linux"
+
+# PDF page rendering used by the distillation data path
+PyMuPDF>=1.24
