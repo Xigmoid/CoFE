@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+message: "If you use this code or the CoFE method, please cite the paper below."
+title: "CoFE: Advancing Visual Document Understanding with Coarse-plus-Fine Encoding in Multimodal Large Language Models"
+authors:
+  - family-names: Duan
+    given-names: Jiaxin
+  - family-names: Zhao
+    given-names: Shuai
+  - family-names: Jiao
+    given-names: Dian
+  - family-names: Leng
+    given-names: Jiabing
+year: 2027
+version: 0.2.0
+license: MIT
+repository-code: "https://github.com/Xigmoid/CoFE"
+url: "https://arxiv.org/abs/2612.08174"
+keywords:
+  - visual document understanding
+  - multimodal large language models
+  - coarse-plus-fine encoding
+  - distillation
+preferred-citation:
+  type: conference-paper
+  title: "CoFE: Advancing Visual Document Understanding with Coarse-plus-Fine Encoding in Multimodal Large Language Models"
+  authors:
+    - family-names: Duan
+      given-names: Jiaxin
+    - family-names: Zhao
+      given-names: Shuai
+    - family-names: Jiao
+      given-names: Dian
+    - family-names: Leng
+      given-names: Jiabing
+  collection-title: "Proceedings of the AAAI Conference on Artificial Intelligence"
+  year: 2027
+  url: "https://arxiv.org/abs/2612.08174"

@@ -1,9 +1,27 @@
-# CoFE: Coarse-plus-Fine Encoding for Visual Document Understanding
+<div align="center">
 
-Official code release for the paper:
+# CoFE: Advancing Visual Document Understanding with Coarse-plus-Fine Encoding in Multimodal Large Language Models
 
-> **CoFE: Advancing Visual Document Understanding with Coarse-plus-Fine Encoding in Multimodal Large Language Models**
-> Accepted to **AAAI 2027**.
+[![arXiv](https://img.shields.io/badge/arXiv-2612.08174-b31b1b.svg)](https://arxiv.org/abs/2612.08174)
+[![AAAI 2027](https://img.shields.io/badge/AAAI-2027-1f4e9c.svg)](https://aaai.org/)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](#install)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+**Jiaxin Duan**<sup>1</sup> &nbsp;·&nbsp; **Shuai Zhao**<sup>1</sup> &nbsp;·&nbsp; **Dian Jiao**<sup>1</sup> &nbsp;·&nbsp; **Jiabing Leng**<sup>2,*</sup>
+
+<sup>1</sup>China Electronics Cloud Technology Co., Ltd. &nbsp;&nbsp; <sup>2</sup>Peking University  
+<sup>*</sup>Corresponding author
+
+</div>
+
+![Architecture of CoFE](assets/figures/fig3_architecture.png)
+
+<p align="center">
+  <b>Overview of CoFE.</b> DSE preserves the pretrained visual path on the
+  native-resolution input and adds a thumbnail branch via a LoRA adaptor. DRFF
+  treats the native view as a source of details missing from the thumbnail
+  rather than as a second complete page representation.
+</p>
 
 CoFE is an MLLM augmentation and fine-tuning framework built on *Coarse-plus-Fine
 differential-resolution encoding*. A page is read twice: a low-resolution
@@ -15,12 +33,44 @@ Qwen3-VL-8B backbone this cuts the visual budget from **1,312 to 282 tokens per 
 (4.60x, -78.3%)** with a 97.1% retention of DocVQA accuracy, and unlocks
 long-document and RL post-training that overflow the original context.
 
+## News
+
+- **[2026/12]** CoFE is accepted to **AAAI 2027** (Main Technical Track); the paper is available on [arXiv](https://arxiv.org/abs/2612.08174).
+- **[2026/12]** Official code released in this repository.
+
+## Highlights
+
+- **Dual-resolution visual encoding.** Resolution-conditioned LoRA branches the
+  visual stream and encodes each page at both native (100 DPI) and thumbnail
+  (40 DPI) resolution.
+- **Token-efficient detail.** Cascaded learnable-query resampling and
+  thumbnail-gated masking compress the native-resolution stream into
+  $N_q = 128$ detail tokens, cutting visual cost on Qwen3-VL-8B from
+  **1,312 to 282 tokens per page (4.60×, −78.3%)**.
+- **Strong VDU performance.** Improves the previous best scores by **0.7%–5.5%**
+  across six VDU benchmarks and exceeds vanilla Qwen3-VL by **6.16** and
+  **9.99** points on two long-text benchmarks, without context overflow.
+- **Long-document ready.** The compact composite representation enables
+  long-document inference and RLVR post-training.
+
+## Motivation
+
+![Resolution-context conflict](assets/figures/fig1_teaser.png)
+
+<p align="center">
+  <b>Resolution-context conflict.</b> Native-resolution encoding outperforms
+  non-native encoders (upper); higher-resolution input brings better accuracy at
+  increased context cost (lower).
+</p>
+
 ---
 
 ## Repository layout
 
 ```
 .
+├── assets/
+│   └── figures/                    # paper figures used in this README
 ├── cofe/                           # shared library (importable package)
 │   ├── config.py                   # YAML config system (paths + hyper-params)
 │   ├── patching.py                 # install/restore the patched Qwen3-VL files
@@ -219,17 +269,24 @@ python -m pytest tests/ -q
 
 ## Citation
 
+If you find CoFE useful in your research, please cite our paper:
+
 ```bibtex
-@inproceedings{cofe2027,
-  title     = {CoFE: Advancing Visual Document Understanding with
-               Coarse-plus-Fine Encoding in Multimodal Large Language Models},
-  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence (AAAI)},
-  year      = {2027}
+@inproceedings{duan2027cofe,
+  title         = {CoFE: Advancing Visual Document Understanding with
+                   Coarse-plus-Fine Encoding in Multimodal Large Language Models},
+  author        = {Duan, Jiaxin and Zhao, Shuai and Jiao, Dian and Leng, Jiabing},
+  booktitle     = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  year          = {2027},
+  eprint        = {2612.08174},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  url           = {https://arxiv.org/abs/2612.08174}
 }
 ```
 
-The author list and page numbers will be filled in once the camera-ready metadata
-is public.
+The arXiv version is available at [arXiv:2612.08174](https://arxiv.org/abs/2612.08174).
+A machine-readable `CITATION.cff` is also provided at the repository root.
 
 ## License
 
