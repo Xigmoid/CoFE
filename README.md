@@ -11,8 +11,8 @@
 
 **Jiaxin Duan**<sup>1</sup> &nbsp;·&nbsp; **Shuai Zhao**<sup>1</sup> &nbsp;·&nbsp; **Dian Jiao**<sup>1</sup> &nbsp;·&nbsp; **Jiabing Leng**<sup>2,*</sup>
 
-<sup>1</sup>China Electronics Cloud Technology Co., Ltd. &nbsp;&nbsp; <sup>2</sup>Peking University  
-<sup>*</sup>Corresponding author
+<sup>1</sup>China Electronics Cloud Technology Co., Ltd. &nbsp;·&nbsp; <sup>2</sup>Peking University  
+<sub><sup>*</sup>Corresponding author</sub>
 
 </div>
 
@@ -41,11 +41,9 @@
 
 ## News
 
-| Date | News |
-|:----:|------|
-| **Dec 2026** | CoFE is accepted to **AAAI 2027** (Main Technical Track). |
-| **Dec 2026** | Paper released on [arXiv:2612.08174](https://arxiv.org/abs/2612.08174). |
-| **Dec 2026** | Official code released in this repository. |
+- **Dec 2026** — CoFE is accepted to **AAAI 2027** (Main Technical Track).
+- **Dec 2026** — Paper released on [arXiv:2612.08174](https://arxiv.org/abs/2612.08174).
+- **Dec 2026** — Official code released in this repository.
 
 ## Highlights
 
@@ -71,40 +69,40 @@
 ```
 .
 ├── assets/
-│   └── figures/                    # paper figures used in this README
-├── cofe/                           # shared library (importable package)
-│   ├── config.py                   # YAML config system (paths + hyper-params)
-│   ├── patching.py                 # install/restore the patched Qwen3-VL files
-│   ├── common.py                   # datasets, collate, trainer, losses, freezing
-│   ├── teacher_api.py              # OpenAI-compatible remote teacher + logprob cache
-│   ├── docqa.py                    # parquet / image helpers for data prep
-│   └── viz.py                      # low-res branch build + display helpers
-├── configs/                        # ONE config file for everything
-│   └── config.yaml                 # shared paths + teacher endpoint + per-stage sections
-├── scripts/                        # thin CLI entry points (--config / --set)
-│   ├── prepare_dataset.py          # build manifest.jsonl + page images
-│   ├── warmup.py                   # Stage I (tiny --set max_steps=... = smoke test)
-│   ├── finetune.py                 # Stage II (SFT + optional KL)
-│   ├── distill.py                  # on-policy distillation (vLLM + remote teacher)
-│   ├── build_teacher_logprobs.py   # offline teacher log-prob cache
-│   └── run_inference.py            # greedy sampling sanity-check
-├── tools/                          # developer diagnostics (not part of the pipeline)
-│   ├── diag_image_loading.py       # probe manifest → processor → pixel_values
-│   ├── mini_test.py                # quick processor sanity check
-│   └── plot_tb_logs.py             # plot KL / NLL curves from train_log.jsonl
-├── model/                          # patched Qwen3-VL implementation (the CoFE model)
-│   ├── modeling_qwen3_vl_v2.py     # dual-branch vision tower + query extractor
-│   ├── processing_qwen3_vl.py      # dual-resolution image processor
-│   ├── configuration_qwen3_vl.py   # use_dual_branch, num_query_tokens=128, ...
-│   ├── config.json                 # example model config
-│   └── preprocessor_config.json    # token_budget=1280, low_res_downsample_ratio=0.5
+│   └── figures/                  # paper figures used in this README
+├── cofe/                         # shared library (importable package)
+│   ├── config.py                 # YAML config system (paths + hyper-params)
+│   ├── patching.py               # install/restore the patched Qwen3-VL files
+│   ├── common.py                 # datasets, collate, trainer, losses, freezing
+│   ├── teacher_api.py            # OpenAI-compatible remote teacher + logprob cache
+│   ├── docqa.py                  # parquet / image helpers for data prep
+│   └── viz.py                    # low-res branch build + display helpers
+├── configs/                      # ONE config file for everything
+│   └── config.yaml               # shared paths + teacher endpoint + per-stage sections
+├── scripts/                      # thin CLI entry points (--config / --set)
+│   ├── prepare_dataset.py        # build manifest.jsonl + page images
+│   ├── warmup.py                 # Stage I (tiny --set max_steps=... = smoke test)
+│   ├── finetune.py               # Stage II (SFT + optional KL)
+│   ├── distill.py                # on-policy distillation (vLLM + remote teacher)
+│   ├── build_teacher_logprobs.py # offline teacher log-prob cache
+│   └── run_inference.py          # greedy sampling sanity-check
+├── tools/                        # developer diagnostics (not part of the pipeline)
+│   ├── diag_image_loading.py     # probe manifest → processor → pixel_values
+│   ├── mini_test.py              # quick processor sanity check
+│   └── plot_tb_logs.py           # plot KL / NLL curves from train_log.jsonl
+├── model/                        # patched Qwen3-VL implementation (the CoFE model)
+│   ├── modeling_qwen3_vl_v2.py   # dual-branch vision tower + query extractor
+│   ├── processing_qwen3_vl.py    # dual-resolution image processor
+│   ├── configuration_qwen3_vl.py # use_dual_branch, num_query_tokens=128, ...
+│   ├── config.json               # example model config
+│   └── preprocessor_config.json  # token_budget=1280, low_res_downsample_ratio=0.5
 ├── docs/
-│   ├── ALGORITHM_DESIGN.md         # architecture deep-dive (dual branch, fusion)
-│   ├── TRAINING_GUIDE.md           # two-stage recipe with tested hyper-parameters
-│   ├── CONFIG.md                   # how the YAML configuration system works
-│   └── DATA.md                     # data formats + manifest preparation
+│   ├── ALGORITHM_DESIGN.md       # architecture deep-dive (dual branch, fusion)
+│   ├── TRAINING_GUIDE.md         # two-stage recipe with tested hyper-parameters
+│   ├── CONFIG.md                 # how the YAML configuration system works
+│   └── DATA.md                   # data formats + manifest preparation
 └── tests/
-    └── test_config.py              # config system unit tests
+    └── test_config.py            # config system unit tests
 ```
 
 ### Model side at a glance
