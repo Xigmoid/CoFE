@@ -1,6 +1,8 @@
 <div align="center">
 
-# CoFE: Advancing Visual Document Understanding with Coarse-plus-Fine Encoding in Multimodal Large Language Models
+# CoFE
+
+**Advancing Visual Document Understanding with Coarse-plus-Fine Encoding in Multimodal Large Language Models**
 
 [![arXiv](https://img.shields.io/badge/arXiv-2612.08174-b31b1b.svg)](https://arxiv.org/abs/2612.08174)
 [![AAAI 2027](https://img.shields.io/badge/AAAI-2027-1f4e9c.svg)](https://aaai.org/)
@@ -14,53 +16,52 @@
 
 </div>
 
-![Architecture of CoFE](assets/figures/fig3_architecture.png)
-
 <p align="center">
-  <b>Overview of CoFE.</b> DSE preserves the pretrained visual path on the
-  native-resolution input and adds a thumbnail branch via a LoRA adaptor. DRFF
-  treats the native view as a source of details missing from the thumbnail
-  rather than as a second complete page representation.
+  <img src="assets/figures/fig3_architecture.png" width="100%" alt="Architecture of CoFE">
 </p>
 
-CoFE is an MLLM augmentation and fine-tuning framework built on *Coarse-plus-Fine
-differential-resolution encoding*. A page is read twice: a low-resolution
-"thumbnail" pass (40 DPI) supplies the coarse layout, while a native-resolution
-pass (100 DPI) is compressed by a learned **query extractor** into a small set of
-detail tokens ($N_q = 128$). Both streams are fused inside the vision tower, so the
-LLM sees a composite token space instead of pixel-hallucinated text. On the
-Qwen3-VL-8B backbone this cuts the visual budget from **1,312 to 282 tokens per page
-(4.60x, -78.3%)** with a 97.1% retention of DocVQA accuracy, and unlocks
-long-document and RL post-training that overflow the original context.
+<p align="center">
+  <sub><b>Overview of CoFE.</b> DSE preserves the pretrained visual path on the native-resolution input and adds a thumbnail branch via a LoRA adaptor. DRFF treats the native view as a source of details missing from the thumbnail rather than as a second complete page representation.</sub>
+</p>
+
+> **CoFE** is an MLLM augmentation and fine-tuning framework built on *Coarse-plus-Fine differential-resolution encoding*: a page is read twice — a low-resolution **thumbnail** pass (40 DPI) supplies the coarse layout, while a native-resolution pass (100 DPI) is compressed by a learned **query extractor** into a small set of detail tokens ($N_q = 128$). Both streams are fused inside the vision tower, so the LLM sees a composite token space instead of pixel-hallucinated text.
+
+<p align="center">
+  <a href="#news">News</a> &nbsp;·&nbsp;
+  <a href="#highlights">Highlights</a> &nbsp;·&nbsp;
+  <a href="#motivation">Motivation</a> &nbsp;·&nbsp;
+  <a href="#repository-layout">Layout</a> &nbsp;·&nbsp;
+  <a href="#install">Install</a> &nbsp;·&nbsp;
+  <a href="#training">Training</a> &nbsp;·&nbsp;
+  <a href="#inference">Inference</a> &nbsp;·&nbsp;
+  <a href="#citation">Citation</a>
+</p>
+
+---
 
 ## News
 
-- **[2026/12]** CoFE is accepted to **AAAI 2027** (Main Technical Track); the paper is available on [arXiv](https://arxiv.org/abs/2612.08174).
-- **[2026/12]** Official code released in this repository.
+| Date | News |
+|:----:|------|
+| **Dec 2026** | CoFE is accepted to **AAAI 2027** (Main Technical Track). |
+| **Dec 2026** | Paper released on [arXiv:2612.08174](https://arxiv.org/abs/2612.08174). |
+| **Dec 2026** | Official code released in this repository. |
 
 ## Highlights
 
-- **Dual-resolution visual encoding.** Resolution-conditioned LoRA branches the
-  visual stream and encodes each page at both native (100 DPI) and thumbnail
-  (40 DPI) resolution.
-- **Token-efficient detail.** Cascaded learnable-query resampling and
-  thumbnail-gated masking compress the native-resolution stream into
-  $N_q = 128$ detail tokens, cutting visual cost on Qwen3-VL-8B from
-  **1,312 to 282 tokens per page (4.60×, −78.3%)**.
-- **Strong VDU performance.** Improves the previous best scores by **0.7%–5.5%**
-  across six VDU benchmarks and exceeds vanilla Qwen3-VL by **6.16** and
-  **9.99** points on two long-text benchmarks, without context overflow.
-- **Long-document ready.** The compact composite representation enables
-  long-document inference and RLVR post-training.
+| | |
+|:--|:--|
+| **Dual-resolution visual encoding**<br>Resolution-conditioned LoRA branches the visual stream and encodes each page at both native (100 DPI) and thumbnail (40 DPI) resolution. | **Token-efficient detail**<br>Cascaded learnable-query resampling and thumbnail-gated masking compress the native stream into $N_q = 128$ detail tokens — **1,312 → 282 tokens per page (4.60×, −78.3%)** on Qwen3-VL-8B, with **97.1%** DocVQA accuracy retained. |
+| **Strong VDU performance**<br>Improves the previous best by **0.7%–5.5%** across six VDU benchmarks and exceeds vanilla Qwen3-VL by **6.16** and **9.99** points on two long-text benchmarks. | **Long-document ready**<br>The compact composite representation supports long-document inference and RLVR post-training without context overflow. |
 
 ## Motivation
 
-![Resolution-context conflict](assets/figures/fig1_teaser.png)
+<p align="center">
+  <img src="assets/figures/fig1_teaser.png" width="64%" alt="Resolution-context conflict">
+</p>
 
 <p align="center">
-  <b>Resolution-context conflict.</b> Native-resolution encoding outperforms
-  non-native encoders (upper); higher-resolution input brings better accuracy at
-  increased context cost (lower).
+  <sub><b>Resolution-context conflict.</b> Native-resolution encoding outperforms non-native encoders (upper); higher-resolution input brings better accuracy at increased context cost (lower).</sub>
 </p>
 
 ---
@@ -187,13 +188,17 @@ See [docs/CONFIG.md](docs/CONFIG.md) for the full precedence rules, and
 
 ## Training
 
-### Stage 0 — data (`scripts/prepare_dataset.py`, section: `prepare`)
+### Stage 0 · Data preparation
+
+*Entry point:* `scripts/prepare_dataset.py` · *config section:* `prepare`
 
 ```bash
 python scripts/prepare_dataset.py     # builds manifest.jsonl + page images
 ```
 
-### Stage I — warm-up (`scripts/warmup.py`, section: `warmup`)
+### Stage I · Warm-up
+
+*Entry point:* `scripts/warmup.py` · *config section:* `warmup`
 
 Freezes the LLM and the pre-trained vision blocks; trains the low-resolution
 branch, the query extractor and the merger with LoRA on the vision blocks:
@@ -206,7 +211,9 @@ python scripts/warmup.py --set max_steps=100 --set n_samples=1000
 
 `gate_warmup_steps` (default 500) anneals the fusion gate.
 
-### Stage II — SFT + KL distillation (`scripts/finetune.py`, section: `finetune`)
+### Stage II · SFT + KL distillation
+
+*Entry point:* `scripts/finetune.py` · *config section:* `finetune`
 
 Full-parameter fine-tuning with an auxiliary KL term against a teacher served
 over an OpenAI-compatible API:
@@ -220,7 +227,9 @@ Use `--set disable_teacher=true` for plain SFT, and `teacher_cache_dir` to
 reuse teacher log-probs across runs. `scripts/build_teacher_logprobs.py`
 pre-computes an offline log-prob cache instead.
 
-### On-policy distillation (`scripts/distill.py`, section: `distill`)
+### On-policy distillation
+
+*Entry point:* `scripts/distill.py` · *config section:* `distill`
 
 The recommended recipe: the student is served by an in-process vLLM engine
 for rollouts, and the teacher is queried through the API configured in the
