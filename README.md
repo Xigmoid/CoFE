@@ -21,10 +21,10 @@
 </p>
 
 <p align="center">
-  <sub><b>Overview of CoFE.</b> DSE preserves the pretrained visual path on the native-resolution input and adds a thumbnail branch via a LoRA adaptor. DRFF treats the native view as a source of details missing from the thumbnail rather than as a second complete page representation.</sub>
+  <sub><i><b>Overview of CoFE.</b> DSE preserves the pretrained visual path on the native-resolution input and adds a thumbnail branch via a LoRA adaptor. DRFF treats the native view as a source of details missing from the thumbnail rather than as a second complete page representation.</i></sub>
 </p>
 
-> **CoFE** is an MLLM augmentation and fine-tuning framework built on *Coarse-plus-Fine differential-resolution encoding*: a page is read twice — a low-resolution **thumbnail** pass (40 DPI) supplies the coarse layout, while a native-resolution pass (100 DPI) is compressed by a learned **query extractor** into a small set of detail tokens ($N_q = 128$). Both streams are fused inside the vision tower, so the LLM sees a composite token space instead of pixel-hallucinated text.
+> **CoFE** is an MLLM augmentation and fine-tuning framework built on *Coarse-plus-Fine differential-resolution encoding*: a page is read twice — a low-resolution **thumbnail** pass (40 DPI) supplies the coarse layout, while a native-resolution pass (100 DPI) is compressed by a learned **query extractor** into a small set of detail tokens (<i>N</i><sub>q</sub> = 128). Both streams are fused inside the vision tower, so the LLM sees a composite token space instead of pixel-hallucinated text.
 
 <p align="center">
   <a href="#news">News</a> &nbsp;·&nbsp;
@@ -41,16 +41,23 @@
 
 ## News
 
-- **Dec 2026** — CoFE is accepted to **AAAI 2027** (Main Technical Track).
-- **Dec 2026** — Paper released on [arXiv:2612.08174](https://arxiv.org/abs/2612.08174).
+- **Dec 2026** — CoFE is accepted to **AAAI 2027** (Main Technical Track); paper released on [arXiv:2612.08174](https://arxiv.org/abs/2612.08174).
 - **Dec 2026** — Official code released in this repository.
 
 ## Highlights
 
-| | |
-|:--|:--|
-| **Dual-resolution visual encoding**<br>Resolution-conditioned LoRA branches the visual stream and encodes each page at both native (100 DPI) and thumbnail (40 DPI) resolution. | **Token-efficient detail**<br>Cascaded learnable-query resampling and thumbnail-gated masking compress the native stream into $N_q = 128$ detail tokens — **1,312 → 282 tokens per page (4.60×, −78.3%)** on Qwen3-VL-8B, with **97.1%** DocVQA accuracy retained. |
-| **Strong VDU performance**<br>Improves the previous best by **0.7%–5.5%** across six VDU benchmarks and exceeds vanilla Qwen3-VL by **6.16** and **9.99** points on two long-text benchmarks. | **Long-document ready**<br>The compact composite representation supports long-document inference and RLVR post-training without context overflow. |
+- **Dual-resolution visual encoding** — Resolution-conditioned LoRA branches the
+  visual stream and encodes each page at both native (100 DPI) and thumbnail
+  (40 DPI) resolution.
+- **Token-efficient detail** — Cascaded learnable-query resampling and
+  thumbnail-gated masking compress the native stream into
+  <i>N</i><sub>q</sub> = 128 detail tokens: **1,312 → 282 tokens per page
+  (4.60×, −78.3%)** on Qwen3-VL-8B, with **97.1%** DocVQA accuracy retained.
+- **Strong VDU performance** — Improves the previous best by **0.7%–5.5%**
+  across six VDU benchmarks and exceeds vanilla Qwen3-VL by **6.16** and
+  **9.99** points on two long-text benchmarks.
+- **Long-document ready** — The compact composite representation supports
+  long-document inference and RLVR post-training without context overflow.
 
 ## Motivation
 
@@ -59,7 +66,7 @@
 </p>
 
 <p align="center">
-  <sub><b>Resolution-context conflict.</b> Native-resolution encoding outperforms non-native encoders (upper); higher-resolution input brings better accuracy at increased context cost (lower).</sub>
+  <sub><i><b>Resolution-context conflict.</b> Native-resolution encoding outperforms non-native encoders (upper); higher-resolution input brings better accuracy at increased context cost (lower).</i></sub>
 </p>
 
 ---
